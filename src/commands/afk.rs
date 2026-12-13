@@ -292,9 +292,6 @@ impl EventHandler<PlayerChatEvent> for PlayerChatEventHandler {
             return;
         };
         set_player_not_afk(&event.player, false);
-        event
-            .player
-            .set_tab_list_name(Some(TextComponent::text(event.message.as_str())));
     }
 }
 

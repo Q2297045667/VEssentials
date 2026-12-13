@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
 use pumpkin_plugin_api::{Context, Plugin, PluginMetadata};
 use tracing::*;
@@ -11,10 +11,25 @@ use crate::{
 pub mod commands;
 pub mod utils;
 
-thread_local! {
-    pub static STATE: RefCell<GlobalState> = RefCell::new(GlobalState::new());
-    pub static CONFIG: RefCell<Config> = RefCell::new(Config::new());
-    pub static SESSION: RefCell<SessionData> = RefCell::new(SessionData::new());
+// WASI callbacks can run on different threads, even within one plugin instance.
+static CONFIG: OnceLock<Config> = OnceLock::new();
+
+fn config() -> &'static Config {
+    CONFIG.get_or_init(Config::default)
+}
+
+fn state() -> MutexGuard<'static, GlobalState> {
+    static STATE: LazyLock<Mutex<GlobalState>> = LazyLock::new(Mutex::default);
+    STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn session() -> MutexGuard<'static, SessionData> {
+    static SESSION: LazyLock<Mutex<SessionData>> = LazyLock::new(Mutex::default);
+    SESSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 struct VEssentials;
@@ -34,18 +49,18 @@ impl Plugin for VEssentials {
         }
     }
 
-    fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_load(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         load_data(&context);
-        afk::register(&context)?;
-        fly::register(&context)?;
-        gamemode::register(&context)?;
-        teleport::register(&context)?;
-        home::register(&context)?;
+        afk::register(&context).await?;
+        fly::register(&context).await?;
+        gamemode::register(&context).await?;
+        teleport::register(&context).await?;
+        home::register(&context).await?;
         info!("Commands registered!");
         Ok(())
     }
 
-    fn on_unload(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
+    async fn on_unload(&self, context: Context) -> pumpkin_plugin_api::Result<()> {
         save_data(&context)?;
         Ok(())
     }

@@ -11,7 +11,7 @@ const ARG_TARGET: &str = "target";
 
 struct SurvivalCommand;
 impl CommandHandler for SurvivalCommand {
-    fn handle(
+    async fn handle(
         &self,
         sender: pumpkin_plugin_api::command::CommandSender,
         _server: pumpkin_plugin_api::Server,
@@ -19,7 +19,10 @@ impl CommandHandler for SurvivalCommand {
     ) -> pumpkin_plugin_api::Result<i32, CommandError> {
         if let Arg::Players(targets) = args.get_value(ARG_TARGET) {
             for target in targets {
-                if !target.set_gamemode(pumpkin_plugin_api::common::GameMode::Survival) {
+                if !target
+                    .set_gamemode(pumpkin_plugin_api::common::GameMode::Survival)
+                    .await
+                {
                     let text = TextComponent::text("Error setting game mode for player ")
                         .add_child(target.get_display_name())
                         .color_named(NamedColor::Red);
@@ -32,6 +35,7 @@ impl CommandHandler for SurvivalCommand {
                 .as_player()
                 .unwrap()
                 .set_gamemode(pumpkin_plugin_api::common::GameMode::Survival)
+                .await
             {
                 let text =
                     TextComponent::text("Error setting gamemode").color_named(NamedColor::Red);
@@ -49,7 +53,7 @@ impl CommandHandler for SurvivalCommand {
 
 struct CreativeCommand;
 impl CommandHandler for CreativeCommand {
-    fn handle(
+    async fn handle(
         &self,
         sender: pumpkin_plugin_api::command::CommandSender,
         _server: pumpkin_plugin_api::Server,
@@ -57,7 +61,10 @@ impl CommandHandler for CreativeCommand {
     ) -> pumpkin_plugin_api::Result<i32, CommandError> {
         if let Arg::Players(targets) = args.get_value(ARG_TARGET) {
             for target in targets {
-                if !target.set_gamemode(pumpkin_plugin_api::common::GameMode::Creative) {
+                if !target
+                    .set_gamemode(pumpkin_plugin_api::common::GameMode::Creative)
+                    .await
+                {
                     let text = TextComponent::text("Error setting game mode for player ")
                         .add_child(target.get_display_name())
                         .color_named(NamedColor::Red);
@@ -70,6 +77,7 @@ impl CommandHandler for CreativeCommand {
                 .as_player()
                 .unwrap()
                 .set_gamemode(pumpkin_plugin_api::common::GameMode::Creative)
+                .await
             {
                 let text =
                     TextComponent::text("Error setting gamemode").color_named(NamedColor::Red);
@@ -87,7 +95,7 @@ impl CommandHandler for CreativeCommand {
 
 struct SpectatorCommand;
 impl CommandHandler for SpectatorCommand {
-    fn handle(
+    async fn handle(
         &self,
         sender: pumpkin_plugin_api::command::CommandSender,
         _server: pumpkin_plugin_api::Server,
@@ -95,7 +103,10 @@ impl CommandHandler for SpectatorCommand {
     ) -> pumpkin_plugin_api::Result<i32, CommandError> {
         if let Arg::Players(targets) = args.get_value(ARG_TARGET) {
             for target in targets {
-                if !target.set_gamemode(pumpkin_plugin_api::common::GameMode::Spectator) {
+                if !target
+                    .set_gamemode(pumpkin_plugin_api::common::GameMode::Spectator)
+                    .await
+                {
                     let text = TextComponent::text("Error setting game mode for player ")
                         .add_child(target.get_display_name())
                         .color_named(NamedColor::Red);
@@ -108,6 +119,7 @@ impl CommandHandler for SpectatorCommand {
                 .as_player()
                 .unwrap()
                 .set_gamemode(pumpkin_plugin_api::common::GameMode::Spectator)
+                .await
             {
                 let text =
                     TextComponent::text("Error setting gamemode").color_named(NamedColor::Red);
@@ -125,7 +137,7 @@ impl CommandHandler for SpectatorCommand {
 
 struct AdventureCommand;
 impl CommandHandler for AdventureCommand {
-    fn handle(
+    async fn handle(
         &self,
         sender: pumpkin_plugin_api::command::CommandSender,
         _server: pumpkin_plugin_api::Server,
@@ -133,7 +145,10 @@ impl CommandHandler for AdventureCommand {
     ) -> pumpkin_plugin_api::Result<i32, CommandError> {
         if let Arg::Players(targets) = args.get_value(ARG_TARGET) {
             for target in targets {
-                if !target.set_gamemode(pumpkin_plugin_api::common::GameMode::Adventure) {
+                if !target
+                    .set_gamemode(pumpkin_plugin_api::common::GameMode::Adventure)
+                    .await
+                {
                     let text = TextComponent::text("Error setting game mode for player ")
                         .add_child(target.get_display_name())
                         .color_named(NamedColor::Red);
@@ -146,6 +161,7 @@ impl CommandHandler for AdventureCommand {
                 .as_player()
                 .unwrap()
                 .set_gamemode(pumpkin_plugin_api::common::GameMode::Adventure)
+                .await
             {
                 let text =
                     TextComponent::text("Error setting gamemode").color_named(NamedColor::Red);
@@ -161,7 +177,7 @@ impl CommandHandler for AdventureCommand {
     }
 }
 
-pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
+pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
     let survival = Command::new(
         &["gms".to_string(), "gamemodes".to_string()],
         "Set gamemode to survival",
@@ -214,10 +230,18 @@ pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
     )
     .execute(AdventureCommand);
 
-    context.register_command(survival, "minecraft:command.gamemode");
-    context.register_command(creative, "minecraft:command.gamemode");
-    context.register_command(spectator, "minecraft:command.gamemode");
-    context.register_command(adventure, "minecraft:command.gamemode");
+    context
+        .register_command(survival, "minecraft:command.gamemode".into())
+        .await;
+    context
+        .register_command(creative, "minecraft:command.gamemode".into())
+        .await;
+    context
+        .register_command(spectator, "minecraft:command.gamemode".into())
+        .await;
+    context
+        .register_command(adventure, "minecraft:command.gamemode".into())
+        .await;
 
     Ok(())
 }

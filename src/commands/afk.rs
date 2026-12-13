@@ -1,9 +1,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pumpkin_plugin_api::{
-    Context, Server,
-    command::{Command, CommandError, CommandNode},
-    command_wit::Arg,
+    Context, Player, Server, TextComponent,
+    command::{Arg, Command, CommandError, CommandNode, CommandSender, ConsumedArgs},
     commands::CommandHandler,
     common::NamedColor,
     events::{
@@ -11,11 +10,10 @@ use pumpkin_plugin_api::{
         PlayerJoinEvent, PlayerMoveEvent,
     },
     permission::{Permission, PermissionDefault, PermissionLevel},
-    player::Player,
-    text::TextComponent,
 };
 use serde::{Deserialize, Serialize};
 
+use super::error;
 use crate::{config, session};
 
 #[derive(Debug)]
@@ -64,172 +62,96 @@ struct AFKCommand;
 impl CommandHandler for AFKCommand {
     async fn handle(
         &self,
-        sender: pumpkin_plugin_api::command::CommandSender,
-        _server: pumpkin_plugin_api::Server,
-        args: pumpkin_plugin_api::command::ConsumedArgs,
-    ) -> pumpkin_plugin_api::Result<i32, CommandError> {
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let caller = sender.as_player();
+        let target = match args.get_value(PLAYER_ARG) {
+            Arg::Players(players) => players.into_iter().next(),
+            _ => None,
+        };
+        let player = target
+            .or(caller)
+            .ok_or_else(|| error("Specify an online player to use /afk from the console"))?;
+        let reason = match args.get_value(REASON_ARG) {
+            Arg::Simple(text) => text,
+            _ => String::new(),
+        };
         let config = &config().afk;
-
-        if !config.enabled {
-            let text =
-                TextComponent::text("AFK is disabled on this server").color_named(NamedColor::Red);
-            sender.send_message(text);
-            return Err(CommandError::InvalidRequirement);
+        let name = player.get_name();
+        let status = session().afk_status.remove(&name);
+        if let Some(status) = status.filter(|status| status.is_afk) {
+            if !config.tablist.is_empty() {
+                player.set_tab_list_name(status.original_name);
+            }
+            notify(
+                &player,
+                Some(&sender),
+                config.broadcast_back,
+                " is no longer AFK",
+            );
+            return Ok(1);
         }
 
-        let tablist_name;
-        let mut display_name;
-        let name_comp;
-        let player_name = if let Arg::Players(players) = args.get_value(PLAYER_ARG) {
-            if players.is_empty() {
-                if !sender.is_player() {
-                    let text =
-                        TextComponent::text("You must be a player to use /afk without a target")
-                            .color_named(NamedColor::Red);
-                    sender.send_message(text);
-                    return Err(CommandError::InvalidRequirement);
-                }
-                let p = sender.as_player().unwrap();
-                tablist_name = p.get_tab_list_name();
-                display_name = p.get_display_name();
-                name_comp = p.get_tab_list_name().unwrap_or(p.get_display_name());
-                p.get_name()
-            } else {
-                tablist_name = players[0].get_tab_list_name();
-                display_name = players[0].get_display_name();
-                name_comp = players[0]
-                    .get_tab_list_name()
-                    .unwrap_or(players[0].get_display_name());
-                players[0].get_name()
-            }
-        } else if sender.is_player() {
-            let p = sender.as_player().unwrap();
-            tablist_name = p.get_tab_list_name();
-            display_name = p.get_display_name();
-            name_comp = p.get_tab_list_name().unwrap_or(p.get_display_name());
-            p.get_name()
+        let original_name = if config.tablist.is_empty() {
+            None
         } else {
-            let text = TextComponent::text("You must be a player to use /afk")
-                .color_named(NamedColor::Red);
-            sender.send_message(text);
-            return Err(CommandError::InvalidRequirement);
-        };
-
-        let reason = if let Arg::Simple(reason) = args.get_value(REASON_ARG) {
-            reason.clone()
-        } else {
-            "".to_string()
-        };
-
-        let is_currently_afk = session()
-            .afk_status
-            .get(&player_name)
-            .map(|status| status.is_afk)
-            .unwrap_or(false);
-
-        if is_currently_afk {
-            let mut original_name = None;
-            {
-                let mut session = session();
-                if let Some(afk_status) = session.afk_status.get_mut(&player_name) {
-                    original_name = afk_status.original_name.take();
-                    afk_status.is_afk = false;
-                    afk_status.afk_since = 0;
-                    afk_status.reason = "".to_string();
-                    afk_status.original_name = None;
+            let original = player.get_tab_list_name();
+            let tab_name = match config.tablist.split_once("{player}") {
+                Some((prefix, suffix)) => {
+                    let name = player
+                        .get_tab_list_name()
+                        .unwrap_or_else(|| player.get_display_name());
+                    TextComponent::text(prefix).add_child(name).add_text(suffix)
                 }
-            }
-
-            if !config.tablist.is_empty() {
-                if let Arg::Players(players) = args.get_value(PLAYER_ARG) {
-                    if !players.is_empty() {
-                        players[0].set_tab_list_name(original_name);
-                    } else if let Some(player) = sender.as_player() {
-                        player.set_tab_list_name(original_name);
-                    }
-                } else if let Some(player) = sender.as_player() {
-                    player.set_tab_list_name(original_name);
-                }
-            }
-
-            display_name = display_name
-                .add_child(TextComponent::text(" is no longer afk"))
-                .color_named(NamedColor::Yellow);
-            if config.broadcast_back {
-                sender
-                    .as_player()
-                    .unwrap()
-                    .get_world()
-                    .broadcast_system_message(display_name, false);
-            } else {
-                sender.send_message(display_name);
-            }
-            Ok(0)
-        } else {
-            let reason_clone = reason.clone();
-            {
-                let mut session = session();
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
-
-                let afk_status = session
-                    .afk_status
-                    .entry(player_name.to_string())
-                    .or_insert_with(AFKStatus::default);
-                afk_status.is_afk = true;
-                afk_status.afk_since = now;
-                afk_status.reason = reason_clone;
-                afk_status.original_name = tablist_name;
-            }
-
-            if !config.tablist.is_empty() {
-                let tab_text;
-                if let Some(index) = config.tablist.find("{player}") {
-                    if index > 0 {
-                        let (prefix, rest) = config.tablist.split_at(index);
-                        tab_text = TextComponent::text(prefix)
-                            .add_child(name_comp)
-                            .add_text(rest.strip_prefix("{player}").unwrap_or(""));
-                    } else {
-                        tab_text = name_comp
-                            .add_text(config.tablist.strip_prefix("{player}").unwrap_or(""));
-                    }
-                } else {
-                    tab_text = TextComponent::text(&config.tablist);
-                };
-
-                if let Arg::Players(players) = args.get_value(PLAYER_ARG) {
-                    if !players.is_empty() {
-                        players[0].set_tab_list_name(Some(tab_text));
-                    } else if let Some(player) = sender.as_player() {
-                        player.set_tab_list_name(Some(tab_text));
-                    }
-                } else if let Some(player) = sender.as_player() {
-                    player.set_tab_list_name(Some(tab_text));
-                }
-            }
-
-            let msg = if !reason.is_empty() {
-                format!(" is now AFK: {}", reason)
-            } else {
-                " is now AFK".to_string()
+                None => TextComponent::text(&config.tablist),
             };
-            display_name = display_name
-                .add_child(TextComponent::text(&msg))
-                .color_named(NamedColor::Yellow);
-            if config.broadcast_afk {
-                sender
-                    .as_player()
-                    .unwrap()
-                    .get_world()
-                    .broadcast_system_message(display_name, false);
-            } else {
-                sender.send_message(display_name);
-            }
-            Ok(0)
-        }
+            player.set_tab_list_name(Some(tab_name));
+            original
+        };
+        let afk_since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        session().afk_status.insert(
+            name,
+            AFKStatus {
+                original_name,
+                is_afk: true,
+                afk_since,
+                reason: reason.clone(),
+            },
+        );
+
+        let suffix = if reason.is_empty() {
+            " is now AFK".to_string()
+        } else {
+            format!(" is now AFK: {reason}")
+        };
+        notify(&player, Some(&sender), config.broadcast_afk, &suffix);
+        Ok(1)
+    }
+}
+
+fn notify(player: &Player, sender: Option<&CommandSender>, broadcast: bool, suffix: &str) {
+    let message = || {
+        player
+            .get_display_name()
+            .add_text(suffix)
+            .color_named(NamedColor::Yellow)
+    };
+    if broadcast {
+        player
+            .get_world()
+            .broadcast_system_message(message(), false);
+    } else {
+        player.send_system_message(message(), false);
+    }
+    if let Some(sender) = sender
+        && (!sender.is_player() || (!broadcast && sender.get_name() != player.get_name()))
+    {
+        sender.send_message(message());
     }
 }
 

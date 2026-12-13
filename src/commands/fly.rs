@@ -6,14 +6,14 @@ use pumpkin_plugin_api::{
     common::GameMode,
     permission::{Permission, PermissionDefault, PermissionLevel},
     text::{NamedColor, TextComponent},
+    uuid,
     world::BlockPos,
 };
 
-use super::{TARGET_ARG, error, require_player, targets};
+use super::{SELECTOR_ARG, TARGET_ARG, error, require_player, targets};
 
-const PLAYERS_ARG: &str = "PLAYERS";
-const FLIGHT_SPEED_ARG: &str = "FLIGHT_SPEED";
-
+const TARGET_OR_SPEED: &str = "target_or_speed";
+const FLIGHT_SPEED_ARG: &str = "speed";
 const MAX_SPEED: f32 = 10.0;
 
 struct FlyCommand;
@@ -65,21 +65,49 @@ impl CommandHandler for FlyCommand {
     }
 }
 
-struct FlySpeedCommand;
+struct FlySpeedCommand {
+    target_arg: Option<&'static str>,
+}
 
 impl CommandHandler for FlySpeedCommand {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        let Arg::Num(Ok(Number::Float32(speed))) = args.get_value(FLIGHT_SPEED_ARG) else {
-            return Err(error("Invalid flight speed"));
-        };
-        let players = match args.get_value(PLAYERS_ARG) {
-            Arg::Players(players) => players,
-            _ => vec![require_player(&sender, "flyspeed")?],
+        // Only the literal @s branch omits the target. An empty selector must never target the sender.
+        let first = self.target_arg.map(|key| args.get_value(key));
+        let (players, speed) = match args.get_value(FLIGHT_SPEED_ARG) {
+            Arg::Num(Ok(Number::Float32(speed))) => {
+                let players = match first {
+                    Some(Arg::Players(players)) if !players.is_empty() => players,
+                    None => {
+                        vec![require_player(&sender, "flyspeed")?]
+                    }
+                    Some(Arg::Simple(name)) if !name.is_empty() => {
+                        let player = match uuid::parse(&name) {
+                            Some(id) => server.get_player_by_uuid(id),
+                            None => server.get_player_by_name(&name),
+                        };
+                        vec![player.ok_or_else(|| error("No matching players"))?]
+                    }
+                    _ => return Err(error("No matching players")),
+                };
+                (players, speed)
+            }
+            Arg::Simple(value) if value.is_empty() => {
+                let Some(Arg::Simple(raw)) = first else {
+                    return Err(error("Specify a flight speed"));
+                };
+                let speed = raw
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|s| (0.0..=MAX_SPEED).contains(s))
+                    .ok_or_else(|| error("Flight speed must be between 0 and 10"))?;
+                (vec![require_player(&sender, "flyspeed")?], speed)
+            }
+            _ => return Err(error("Invalid flight speed")),
         };
         let mut changed = 0;
         for player in players {
@@ -119,22 +147,26 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
     let fly_command = Command::new(&["fly".to_string()], "Toggle player flight mode")
         .then(CommandNode::argument(TARGET_ARG, &ArgumentType::Players).execute(FlyCommand))
         .execute(FlyCommand);
+    let speed = |target_arg| {
+        CommandNode::argument(
+            FLIGHT_SPEED_ARG,
+            &ArgumentType::Float((Some(0.0), Some(MAX_SPEED))),
+        )
+        .execute(FlySpeedCommand { target_arg })
+    };
     let flyspeed_command = Command::new(&["flyspeed".to_string()], "Modify player flight speed")
+        // GameProfile rejects @s because it can also select a non-player entity.
+        .then(CommandNode::literal("@s").then(speed(None)))
         .then(
-            CommandNode::argument(PLAYERS_ARG, &ArgumentType::Players).then(
-                CommandNode::argument(
-                    FLIGHT_SPEED_ARG,
-                    &ArgumentType::Float((Some(0.0), Some(MAX_SPEED))),
-                )
-                .execute(FlySpeedCommand),
-            ),
+            CommandNode::argument(TARGET_OR_SPEED, &ArgumentType::GameProfile)
+                .execute(FlySpeedCommand {
+                    target_arg: Some(TARGET_OR_SPEED),
+                })
+                .then(speed(Some(TARGET_OR_SPEED))),
         )
         .then(
-            CommandNode::argument(
-                FLIGHT_SPEED_ARG,
-                &ArgumentType::Float((Some(0.0), Some(MAX_SPEED))),
-            )
-            .execute(FlySpeedCommand),
+            CommandNode::argument(SELECTOR_ARG, &ArgumentType::Players)
+                .then(speed(Some(SELECTOR_ARG))),
         );
     context
         .register_command(fly_command, "vessentials:command.fly".into())

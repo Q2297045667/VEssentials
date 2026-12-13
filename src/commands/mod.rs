@@ -11,6 +11,8 @@ pub mod home;
 pub mod teleport;
 
 const TARGET_ARG: &str = "target";
+// GameProfile keeps free text and numeric arguments, while Players resolves filtered @s selectors.
+const SELECTOR_ARG: &str = "selector";
 
 fn targets(
     sender: &CommandSender,

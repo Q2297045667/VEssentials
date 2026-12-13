@@ -77,7 +77,24 @@ impl GlobalState {
         if text.len() as u64 > MAX_FILE_BYTES {
             return Err(io::Error::other("state.toml exceeds 16 MiB"));
         }
-        fs::write(&self.path, text)?;
+        let tmp = self.path.with_added_extension("tmp");
+        // A failed write must not truncate the last good state.
+        let mut file = match File::create_new(&tmp) {
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                fs::remove_file(&tmp)?;
+                File::create_new(&tmp)?
+            }
+            result => result?,
+        };
+        let result = file
+            .write_all(text.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        let result = result.and_then(|()| fs::rename(&tmp, &self.path));
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        result?;
         self.dirty = false;
         Ok(())
     }
@@ -111,6 +128,24 @@ mod tests {
         assert!(load_or_create::<GlobalState>(&state).is_err());
         assert_eq!(fs::read_to_string(config)?, "[homes]\nmax_homes = -1");
         assert_eq!(fs::read_to_string(state)?, "[last_teleport]\nAlex = [");
+        Ok(())
+    }
+
+    #[test]
+    fn failed_save_keeps_previous_file_and_pending_changes() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.toml");
+        let old = "[last_teleport]\nAlex = [1.0, 2.0, 3.0]";
+        fs::write(&path, old)?;
+        let mut state = GlobalState {
+            path: path.clone(),
+            dirty: true,
+            ..GlobalState::default()
+        };
+        fs::create_dir(path.with_added_extension("tmp"))?;
+        assert!(state.save().is_err());
+        assert!(state.dirty);
+        assert_eq!(fs::read_to_string(&path)?, old);
         Ok(())
     }
 }

@@ -8,7 +8,8 @@ use pumpkin_plugin_api::{
     text::NamedColor,
 };
 
-use super::{error, require_player};
+use super::require_player;
+use crate::i18n::{ENGLISH, Language};
 use crate::{state, utils::state::SavedWorld};
 
 struct TeleportTracker;
@@ -63,8 +64,9 @@ pub(super) async fn teleport_to(
     pos: Position,
     world: Option<&SavedWorld>,
 ) -> Result<(), CommandError> {
+    let lang = Language::player(player);
     if !pos.0.is_finite() || !pos.1.is_finite() || !pos.2.is_finite() {
-        return Err(error("Invalid saved position"));
+        return Err(lang.error("teleport.invalid"));
     }
     let current = player.get_world();
     // Pre-0.2 saves have coordinates only. Keep their same-world behavior.
@@ -73,16 +75,16 @@ pub(super) async fn teleport_to(
             .get_all_worlds()
             .into_iter()
             .find(|w| SavedWorld::of(w) == *target)
-            .ok_or_else(|| error("The saved world is not loaded"))?;
+            .ok_or_else(|| lang.error("teleport.unloaded"))?;
         player.teleport_world(destination, pos, None, None).await;
         // PlayerChangeWorldEvent can redirect the landing position before the world switch.
         if SavedWorld::of(&player.get_world()) != *target {
-            return Err(error("Teleport cancelled"));
+            return Err(lang.error("teleport.cancelled"));
         }
     } else {
         player.teleport(pos, None, None, current).await;
         if player.get_position() != pos {
-            return Err(error("Teleport cancelled"));
+            return Err(lang.error("teleport.cancelled"));
         }
     }
     Ok(())
@@ -97,6 +99,7 @@ impl CommandHandler for BackCommand {
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let player = require_player(&sender, "back")?;
+        let lang = Language::player(&player);
         let name = player.get_name();
         let (pos, world) = {
             let state = state();
@@ -105,12 +108,11 @@ impl CommandHandler for BackCommand {
                 .get(&name)
                 .map(|&pos| (pos, state.last_world.get(&name).cloned()))
         }
-        .ok_or_else(|| error("You have no previous position stored"))?;
+        .ok_or_else(|| lang.error("back.empty"))?;
 
         teleport_to(&server, &player, pos, world.as_ref()).await?;
         sender.send_message(
-            TextComponent::text("Teleported to your previous position")
-                .color_named(NamedColor::Green),
+            TextComponent::text(&lang.text("back.success")).color_named(NamedColor::Green),
         );
         Ok(1)
     }
@@ -119,13 +121,13 @@ impl CommandHandler for BackCommand {
 pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
     context.register_permission(&Permission {
         node: "vessentials:command.back".into(),
-        description: "Permission to run /back command".into(),
+        description: ENGLISH.text("permission.back"),
         default: PermissionDefault::Op(PermissionLevel::Three),
         children: Vec::new(),
     })?;
     let back = Command::new(
         &["back".into(), "return".into()],
-        "Teleport to position before last teleport",
+        &ENGLISH.text("command.back"),
     )
     .execute(BackCommand);
     context

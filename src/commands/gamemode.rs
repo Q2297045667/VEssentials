@@ -3,10 +3,10 @@ use pumpkin_plugin_api::{
     command::{ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs},
     commands::CommandHandler,
     common::GameMode,
-    text::TextComponent,
 };
 
 use super::{TARGET_ARG, targets};
+use crate::i18n::{ENGLISH, Language};
 
 #[derive(Clone, Copy)]
 struct GamemodeCommand {
@@ -29,10 +29,11 @@ impl CommandHandler for GamemodeCommand {
             if target.set_gamemode(self.mode).await {
                 changed += 1;
             } else {
-                sender.send_error(
-                    TextComponent::text("Error setting game mode for player ")
-                        .add_child(target.get_display_name()),
-                );
+                sender.send_error(Language::sender(&sender).player_message(
+                    "gamemode.failed",
+                    &target,
+                    &[],
+                ));
             }
         }
         Ok(changed)
@@ -40,36 +41,19 @@ impl CommandHandler for GamemodeCommand {
 }
 
 pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
-    for (name, alias, mode, description) in [
-        (
-            "gms",
-            "gamemodes",
-            GameMode::Survival,
-            "Set gamemode to survival",
-        ),
-        (
-            "gmc",
-            "gamemodec",
-            GameMode::Creative,
-            "Set gamemode to creative",
-        ),
-        (
-            "gmsp",
-            "gamemodesp",
-            GameMode::Spectator,
-            "Set gamemode to spectator",
-        ),
-        (
-            "gma",
-            "gamemodea",
-            GameMode::Adventure,
-            "Set gamemode to adventure",
-        ),
+    for (name, alias, mode) in [
+        ("gms", "gamemodes", GameMode::Survival),
+        ("gmc", "gamemodec", GameMode::Creative),
+        ("gmsp", "gamemodesp", GameMode::Spectator),
+        ("gma", "gamemodea", GameMode::Adventure),
     ] {
         let handler = GamemodeCommand { mode, name };
-        let command = Command::new(&[name.into(), alias.into()], description)
-            .then(CommandNode::argument(TARGET_ARG, &ArgumentType::Players).execute(handler))
-            .execute(handler);
+        let command = Command::new(
+            &[name.into(), alias.into()],
+            &ENGLISH.text(&format!("command.{name}")),
+        )
+        .then(CommandNode::argument(TARGET_ARG, &ArgumentType::Players).execute(handler))
+        .execute(handler);
         context
             .register_command(command, "minecraft:command.gamemode".into())
             .await;

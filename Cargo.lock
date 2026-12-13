@@ -509,6 +509,7 @@ version = "1.2.8"
 dependencies = [
  "pumpkin-plugin-api",
  "serde",
+ "serde_json",
  "tempfile",
  "toml",
  "tracing",

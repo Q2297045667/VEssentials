@@ -44,6 +44,8 @@ impl Default for AFKConfig {
 
 const PLAYER_ARG: &str = "PLAYER";
 const REASON_ARG: &str = "REASON";
+const OTHERS_PERMISSION: &str = "vessentials:command.afk.others";
+
 struct AFKCommand;
 
 impl CommandHandler for AFKCommand {
@@ -62,6 +64,14 @@ impl CommandHandler for AFKCommand {
             Arg::Simple(text) => text,
             _ => String::new(),
         };
+        if let Some(player) = &target
+            && caller
+                .as_ref()
+                .is_none_or(|p| p.get_name() != player.get_name())
+            && !sender.has_permission(OTHERS_PERMISSION.into()).await
+        {
+            return Err(CommandError::PermissionDenied);
+        }
         let player = target
             .or(caller)
             .ok_or_else(|| error("Specify an online player to use /afk from the console"))?;
@@ -191,6 +201,12 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
         node: "vessentials:command.afk".into(),
         description: "Allows the player to toggle their AFK status".into(),
         default: PermissionDefault::Op(PermissionLevel::Zero),
+        children: Vec::new(),
+    })?;
+    context.register_permission(&Permission {
+        node: OTHERS_PERMISSION.into(),
+        description: "Allows toggling another player's AFK status".into(),
+        default: PermissionDefault::Op(PermissionLevel::Three),
         children: Vec::new(),
     })?;
 

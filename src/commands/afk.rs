@@ -11,10 +11,11 @@ use pumpkin_plugin_api::{
     },
     permission::{Permission, PermissionDefault, PermissionLevel},
     text::NamedColor,
+    uuid,
 };
 use serde::{Deserialize, Serialize};
 
-use super::error;
+use super::{SELECTOR_ARG, error};
 use crate::{config, session};
 
 #[derive(Debug)]
@@ -46,23 +47,49 @@ const PLAYER_ARG: &str = "PLAYER";
 const REASON_ARG: &str = "REASON";
 const OTHERS_PERMISSION: &str = "vessentials:command.afk.others";
 
-struct AFKCommand;
+enum AFKCommand {
+    Toggle,
+    WithArgument(&'static str),
+}
 
 impl CommandHandler for AFKCommand {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let caller = sender.as_player();
-        let target = match args.get_value(PLAYER_ARG) {
-            Arg::Players(players) => players.into_iter().next(),
-            _ => None,
-        };
-        let reason = match args.get_value(REASON_ARG) {
+        let mut reason = match args.get_value(REASON_ARG) {
             Arg::Simple(text) => text,
             _ => String::new(),
+        };
+        let target = match self {
+            Self::Toggle => None,
+            // GameProfile keeps typed names as text and resolves selectors to players.
+            // A first word that isn't an online player starts the caller's reason.
+            Self::WithArgument(key) => match args.get_value(key) {
+                Arg::Players(players) => players.into_iter().next(),
+                Arg::Simple(first) if !first.is_empty() => {
+                    if let Some(id) = uuid::parse(&first) {
+                        Some(
+                            server
+                                .get_player_by_uuid(id)
+                                .ok_or_else(|| error("Player not found"))?,
+                        )
+                    } else if let Some(player) = server.get_player_by_name(&first) {
+                        Some(player)
+                    } else {
+                        reason = if reason.is_empty() {
+                            first
+                        } else {
+                            format!("{first} {reason}")
+                        };
+                        None
+                    }
+                }
+                _ => return Err(error("Specify exactly one online player")),
+            },
         };
         if let Some(player) = &target
             && caller
@@ -210,24 +237,21 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
         children: Vec::new(),
     })?;
 
+    let reason = || CommandNode::argument(REASON_ARG, &ArgumentType::String(StringType::Greedy));
+    let target = |key, kind| {
+        CommandNode::argument(key, &kind)
+            .then(reason().execute(AFKCommand::WithArgument(key)))
+            .execute(AFKCommand::WithArgument(key))
+    };
     let afk_command = Command::new(&["afk".to_string()], "Toggle AFK status")
         .then(
-            CommandNode::argument(PLAYER_ARG, &ArgumentType::Players)
-                .then(
-                    CommandNode::argument(
-                        REASON_ARG,
-                        &ArgumentType::String(StringType::SingleWord),
-                    )
-                    .execute(AFKCommand),
-                )
-                .execute(AFKCommand),
+            CommandNode::literal("@s")
+                .then(reason().execute(AFKCommand::Toggle))
+                .execute(AFKCommand::Toggle),
         )
-        .then(
-            CommandNode::argument(REASON_ARG, &ArgumentType::String(StringType::SingleWord))
-                .execute(AFKCommand),
-        )
-        .execute(AFKCommand);
-
+        .then(target(PLAYER_ARG, ArgumentType::GameProfile))
+        .then(target(SELECTOR_ARG, ArgumentType::Players))
+        .execute(AFKCommand::Toggle);
     context
         .register_command(afk_command, "vessentials:command.afk".into())
         .await;

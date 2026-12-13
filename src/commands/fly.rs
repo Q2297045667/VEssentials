@@ -3,6 +3,7 @@ use pumpkin_plugin_api::{
     command::{Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs},
     command_wit::Number,
     commands::CommandHandler,
+    common::GameMode,
     permission::{Permission, PermissionDefault, PermissionLevel},
     text::{NamedColor, TextComponent},
     world::BlockPos,
@@ -24,6 +25,15 @@ impl CommandHandler for FlyCommand {
     ) -> Result<i32, CommandError> {
         let mut changed = 0;
         for player in targets(&sender, &args, "fly")? {
+            let mode = player.get_gamemode();
+            if mode == GameMode::Spectator {
+                sender.send_error(TextComponent::text(&format!(
+                    "Cannot toggle flight for {} in spectator mode",
+                    player.get_name()
+                )));
+                continue;
+            }
+
             let flying = !player.is_flying();
             player.set_flying(flying);
 

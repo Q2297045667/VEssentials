@@ -1,74 +1,52 @@
 use pumpkin_plugin_api::{
-    Context,
-    command::{Command, CommandError, CommandNode},
-    command_wit::{Arg, ArgumentType, Number},
+    Context, Server,
+    command::{Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs},
+    command_wit::Number,
     commands::CommandHandler,
-    common::NamedColor,
     permission::{Permission, PermissionDefault, PermissionLevel},
-    text::TextComponent,
+    text::{NamedColor, TextComponent},
     world::BlockPos,
 };
+
+use super::{TARGET_ARG, targets};
 
 const PLAYERS_ARG: &str = "PLAYERS";
 const FLIGHT_SPEED_ARG: &str = "FLIGHT_SPEED";
 
 struct FlyCommand;
+
 impl CommandHandler for FlyCommand {
     async fn handle(
         &self,
-        sender: pumpkin_plugin_api::command::CommandSender,
-        _server: pumpkin_plugin_api::Server,
-        args: pumpkin_plugin_api::command::ConsumedArgs,
-    ) -> pumpkin_plugin_api::Result<i32, CommandError> {
-        if let Arg::Players(p) = args.get_value(PLAYERS_ARG) {
-            for player in p {
-                let is_flying = !player.is_flying();
-                player.set_flying(is_flying);
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let mut changed = 0;
+        for player in targets(&sender, &args, "fly")? {
+            let flying = !player.is_flying();
+            player.set_flying(flying);
+
+            if flying {
                 let mut pos = player.get_position();
                 let world = player.get_world();
-                if is_flying
-                    && world
-                        .get_block_state(BlockPos {
-                            x: pos.0.floor() as i32,
-                            y: (pos.1 - 1.0) as i32,
-                            z: pos.2.floor() as i32,
-                        })
-                        .is_solid
-                {
+                let below = BlockPos {
+                    x: pos.0.floor() as i32,
+                    y: (pos.1 - 1.0) as i32,
+                    z: pos.2.floor() as i32,
+                };
+                if world.get_block_state(below).is_solid {
                     pos.1 += 0.5;
-                    player.teleport(pos, None, None, player.get_world()).await;
+                    player.teleport(pos, None, None, world).await;
                 }
-                let text = TextComponent::text("Flight mode toggled!");
-                text.color_named(NamedColor::Green);
             }
-            Ok(0)
-        } else if sender.is_player() {
-            let player = sender.as_player().unwrap();
-            let is_flying = !player.is_flying();
-            player.set_flying(is_flying);
-            let mut pos = player.get_position();
-            let world = player.get_world();
-            if is_flying
-                && world
-                    .get_block_state(BlockPos {
-                        x: pos.0.floor() as i32,
-                        y: (pos.1 - 1.0) as i32,
-                        z: pos.2.floor() as i32,
-                    })
-                    .is_solid
-            {
-                pos.1 += 0.5;
-                player.teleport(pos, None, None, player.get_world()).await;
-            }
-            let text = TextComponent::text("Flight mode toggled!").color_named(NamedColor::Green);
-            player.send_system_message(text, false);
-            Ok(0)
-        } else {
-            let text =
-                TextComponent::text("Have to be player to use /fly").color_named(NamedColor::Red);
-            sender.send_message(text);
-            Err(CommandError::InvalidRequirement)
+            player.send_system_message(
+                TextComponent::text("Flight mode toggled!").color_named(NamedColor::Green),
+                false,
+            );
+            changed += 1;
         }
+        Ok(changed)
     }
 }
 
@@ -158,7 +136,7 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
     })?;
 
     let fly_command = Command::new(&["fly".to_string()], "Toggle player flight mode")
-        .then(CommandNode::argument(PLAYERS_ARG, &ArgumentType::Players).execute(FlyCommand))
+        .then(CommandNode::argument(TARGET_ARG, &ArgumentType::Players).execute(FlyCommand))
         .execute(FlyCommand);
     let flyspeed_command = Command::new(&["flyspeed".to_string()], "Modify player flight speed")
         .then(

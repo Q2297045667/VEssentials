@@ -17,7 +17,7 @@ impl EventHandler<PlayerTeleportEvent> for TeleportTracker {
             return;
         };
         // Spawn and dimension synchronization also send same-position teleports.
-        if event.from_position == event.to_position {
+        if event.cancelled || event.from_position == event.to_position {
             return;
         }
         let name = event.player.get_name();

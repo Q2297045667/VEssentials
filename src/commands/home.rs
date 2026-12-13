@@ -114,7 +114,7 @@ impl CommandHandler for HomeCommand {
                     name: name.clone(),
                     owner: owner.clone(),
                     location: player.get_position(),
-                    world: None,
+                    world: Some(SavedWorld::of(&player.get_world())),
                 };
                 if let Some(index) = index {
                     homes[index] = home;

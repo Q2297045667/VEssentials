@@ -6,7 +6,7 @@ use std::{
 };
 
 use pumpkin_plugin_api::common::Position;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 use crate::{
     CONFIG,
@@ -18,6 +18,7 @@ use crate::{
 #[serde(default)]
 pub struct GlobalState {
     pub last_teleport: HashMap<String, Position>,
+    #[serde(deserialize_with = "deserialize_homes")]
     pub player_homes: HashMap<String, Vec<PlayerHome>>,
     #[serde(skip)]
     path: PathBuf,
@@ -38,6 +39,25 @@ pub struct SessionData {
 }
 
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn deserialize_homes<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<HashMap<String, Vec<PlayerHome>>, D::Error> {
+    let mut homes = HashMap::<String, Vec<PlayerHome>>::deserialize(deserializer)?;
+    // A legacy file may store the owner's name only once for many homes.
+    let mut remaining = MAX_FILE_BYTES;
+    for (owner, entries) in &mut homes {
+        for home in entries {
+            if home.owner.is_empty() {
+                remaining = remaining
+                    .checked_sub(owner.len() as u64)
+                    .ok_or_else(|| serde::de::Error::custom("home owners exceed 16 MiB"))?;
+                home.owner.clone_from(owner);
+            }
+        }
+    }
+    Ok(homes)
+}
 
 fn load_or_create<T: Default + Serialize + DeserializeOwned>(path: &Path) -> io::Result<T> {
     let file = match File::open(path) {
@@ -116,6 +136,47 @@ mod tests {
     use super::*;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn reads_legacy_positions_without_rewriting_on_load() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("state.toml");
+        let legacy = r#"# original save
+[last_teleport]
+Alex = [4.5, 72.0, -10.0]
+[[player_homes.Alex]]
+name = "cabin"
+location = [13.0, 62.0, -25.5]
+[[player_homes.Alex]]
+name = "camp"
+owner = "OriginalOwner"
+location = [19.0, 71.0, 0.0]
+"#;
+        fs::write(&path, legacy)?;
+        let mut state: GlobalState = load_or_create(&path)?;
+        assert_eq!(fs::read_to_string(&path)?, legacy);
+        assert_eq!(state.last_teleport["Alex"], (4.5, 72.0, -10.0));
+        assert_eq!(state.player_homes["Alex"][0].owner, "Alex");
+        assert_eq!(state.player_homes["Alex"][1].owner, "OriginalOwner");
+
+        state.path = path.clone();
+        state.save()?;
+        assert!(fs::read_to_string(&path)?.contains("owner = \"Alex\""));
+        let saved: GlobalState = load_or_create(&path)?;
+        let home = &saved.player_homes["Alex"][0];
+        assert_eq!(home.owner, "Alex");
+        assert_eq!(home.location, (13.0, 62.0, -25.5));
+        assert_eq!(saved.last_teleport, state.last_teleport);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_homes_require_name_and_location() {
+        for field in ["name = 'cabin'", "location = [13.0, 62.0, -25.5]"] {
+            let text = format!("[[player_homes.Alex]]\n{field}");
+            assert!(toml::from_str::<GlobalState>(&text).is_err());
+        }
+    }
 
     #[test]
     fn malformed_files_are_not_replaced_with_defaults() -> TestResult {

@@ -12,21 +12,11 @@ use serde::{Deserialize, Serialize};
 use crate::{config, state};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
 pub struct PlayerHome {
     pub name: String,
+    #[serde(default)]
     pub owner: String,
     pub location: (f64, f64, f64),
-}
-
-impl Default for PlayerHome {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            owner: String::new(),
-            location: (0.0, 0.0, 0.0),
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

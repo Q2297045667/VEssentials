@@ -9,10 +9,12 @@ use pumpkin_plugin_api::{
     world::BlockPos,
 };
 
-use super::{TARGET_ARG, targets};
+use super::{TARGET_ARG, error, require_player, targets};
 
 const PLAYERS_ARG: &str = "PLAYERS";
 const FLIGHT_SPEED_ARG: &str = "FLIGHT_SPEED";
+
+const MAX_SPEED: f32 = 10.0;
 
 struct FlyCommand;
 
@@ -64,73 +66,39 @@ impl CommandHandler for FlyCommand {
 }
 
 struct FlySpeedCommand;
+
 impl CommandHandler for FlySpeedCommand {
     async fn handle(
         &self,
-        sender: pumpkin_plugin_api::command::CommandSender,
-        _server: pumpkin_plugin_api::Server,
-        args: pumpkin_plugin_api::command::ConsumedArgs,
-    ) -> pumpkin_plugin_api::Result<i32, CommandError> {
-        if let Arg::Players(p) = args.get_value(PLAYERS_ARG) {
-            let Arg::Num(Ok(speed)) = args.get_value(FLIGHT_SPEED_ARG) else {
-                return Err(CommandError::InvalidConsumption(Some(
-                    FLIGHT_SPEED_ARG.to_string(),
-                )));
-            };
-            for player in p {
-                if !player.is_flying() {
-                    let text = TextComponent::text(
-                        "You are not flying! Please take flight to modify flight speed.",
-                    )
-                    .color_named(NamedColor::Red);
-                    return Err(CommandError::CommandFailed(text));
-                }
-
-                let mut abilities = player.get_abilities();
-                abilities.fly_speed = match speed {
-                    Number::Float64(f) => (f / 10.0) as f32,
-                    Number::Float32(f) => f / 10.0,
-                    Number::Int32(n) => n as f32 / 10.0,
-                    Number::Int64(n) => n as f32 / 10.0,
-                };
-                player.set_abilities(abilities);
-
-                let text = TextComponent::text("Flight speed set!").color_named(NamedColor::Green);
-                player.send_system_message(text, false);
-            }
-            Ok(0)
-        } else if sender.is_player() {
-            let Arg::Num(Ok(speed)) = args.get_value(FLIGHT_SPEED_ARG) else {
-                return Err(CommandError::InvalidConsumption(Some(
-                    FLIGHT_SPEED_ARG.to_string(),
-                )));
-            };
-            let player = sender.as_player().unwrap();
+        sender: CommandSender,
+        _server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let Arg::Num(Ok(Number::Float32(speed))) = args.get_value(FLIGHT_SPEED_ARG) else {
+            return Err(error("Invalid flight speed"));
+        };
+        let players = match args.get_value(PLAYERS_ARG) {
+            Arg::Players(players) => players,
+            _ => vec![require_player(&sender, "flyspeed")?],
+        };
+        let mut changed = 0;
+        for player in players {
             if !player.is_flying() {
-                let text = TextComponent::text(
-                    "You are not flying! Please take flight to modify flight speed.",
-                )
-                .color_named(NamedColor::Red);
-                return Err(CommandError::CommandFailed(text));
+                sender.send_error(TextComponent::text(&format!(
+                    "{} is not flying! Please take flight to modify flight speed.",
+                    player.get_name()
+                )));
+                continue;
             }
 
-            let mut abilities = player.get_abilities();
-            abilities.fly_speed = match speed {
-                Number::Float64(f) => (f / 10.0) as f32,
-                Number::Float32(f) => f / 10.0,
-                Number::Int32(n) => n as f32 / 10.0,
-                Number::Int64(n) => n as f32 / 10.0,
-            };
-            player.set_abilities(abilities);
-
-            let text = TextComponent::text("Flight speed set!").color_named(NamedColor::Green);
-            player.send_system_message(text, false);
-            Ok(0)
-        } else {
-            let text = TextComponent::text("Have to be player to use /flyspeed")
-                .color_named(NamedColor::Red);
-            Err(CommandError::CommandFailed(text))
+            player.set_fly_speed(speed / MAX_SPEED);
+            player.send_system_message(
+                TextComponent::text("Flight speed set!").color_named(NamedColor::Green),
+                false,
+            );
+            changed += 1;
         }
+        Ok(changed)
     }
 }
 
@@ -156,7 +124,7 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
             CommandNode::argument(PLAYERS_ARG, &ArgumentType::Players).then(
                 CommandNode::argument(
                     FLIGHT_SPEED_ARG,
-                    &ArgumentType::Float((Some(0.0), Some(10.0))),
+                    &ArgumentType::Float((Some(0.0), Some(MAX_SPEED))),
                 )
                 .execute(FlySpeedCommand),
             ),
@@ -164,7 +132,7 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
         .then(
             CommandNode::argument(
                 FLIGHT_SPEED_ARG,
-                &ArgumentType::Float((Some(0.0), Some(10.0))),
+                &ArgumentType::Float((Some(0.0), Some(MAX_SPEED))),
             )
             .execute(FlySpeedCommand),
         );

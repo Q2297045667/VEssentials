@@ -1,5 +1,5 @@
 use pumpkin_plugin_api::{
-    Context, TextComponent,
+    Context, Server, TextComponent,
     command::{
         Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
         StringType,
@@ -12,7 +12,7 @@ use pumpkin_plugin_api::{
 use serde::{Deserialize, Serialize};
 
 use super::{error, require_player, teleport::teleport_to};
-use crate::{config, state};
+use crate::{config, state, utils::state::SavedWorld};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlayerHome {
@@ -20,6 +20,8 @@ pub struct PlayerHome {
     #[serde(default)]
     pub owner: String,
     pub location: Position,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub world: Option<SavedWorld>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -75,7 +77,7 @@ impl CommandHandler for HomeCommand {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: pumpkin_plugin_api::Server,
+        server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let player = require_player(&sender, self.name())?;
@@ -112,6 +114,7 @@ impl CommandHandler for HomeCommand {
                     name: name.clone(),
                     owner: owner.clone(),
                     location: player.get_position(),
+                    world: None,
                 };
                 if let Some(index) = index {
                     homes[index] = home;
@@ -146,7 +149,7 @@ impl CommandHandler for HomeCommand {
             }
             Self::Go => {
                 let home = &homes[find()?];
-                teleport_to(&player, home.location).await?;
+                teleport_to(&server, &player, home.location, home.world.as_ref()).await?;
                 format!("Teleported to home '{name}'!")
             }
         };

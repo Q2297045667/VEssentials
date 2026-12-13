@@ -9,7 +9,7 @@ use pumpkin_plugin_api::{
 };
 
 use super::error;
-use crate::state;
+use crate::{state, utils::state::SavedWorld};
 
 /// Remembers where a player was before their most recent teleport so `/back` can return them.
 struct TeleportTracker;
@@ -29,13 +29,33 @@ impl EventHandler<PlayerTeleportEvent> for TeleportTracker {
     }
 }
 
-pub(super) async fn teleport_to(player: &Player, pos: Position) -> Result<(), CommandError> {
+pub(super) async fn teleport_to(
+    server: &Server,
+    player: &Player,
+    pos: Position,
+    world: Option<&SavedWorld>,
+) -> Result<(), CommandError> {
     if !pos.0.is_finite() || !pos.1.is_finite() || !pos.2.is_finite() {
         return Err(error("Invalid saved position"));
     }
-    player.teleport(pos, None, None, player.get_world()).await;
-    if player.get_position() != pos {
-        return Err(error("Teleport cancelled"));
+    let current = player.get_world();
+    // Pre-0.2 saves have coordinates only. Keep their same-world behavior.
+    if let Some(target) = world.filter(|w| **w != SavedWorld::of(&current)) {
+        let destination = server
+            .get_all_worlds()
+            .into_iter()
+            .find(|w| SavedWorld::of(w) == *target)
+            .ok_or_else(|| error("The saved world is not loaded"))?;
+        player.teleport_world(destination, pos, None, None).await;
+        // PlayerChangeWorldEvent can redirect the landing position before the world switch.
+        if SavedWorld::of(&player.get_world()) != *target {
+            return Err(error("Teleport cancelled"));
+        }
+    } else {
+        player.teleport(pos, None, None, current).await;
+        if player.get_position() != pos {
+            return Err(error("Teleport cancelled"));
+        }
     }
     Ok(())
 }
@@ -45,7 +65,7 @@ impl CommandHandler for BackCommand {
     async fn handle(
         &self,
         sender: pumpkin_plugin_api::command::CommandSender,
-        _server: pumpkin_plugin_api::Server,
+        server: Server,
         _args: pumpkin_plugin_api::command::ConsumedArgs,
     ) -> pumpkin_plugin_api::Result<i32, CommandError> {
         if !sender.is_player() {
@@ -66,7 +86,7 @@ impl CommandHandler for BackCommand {
             return Err(CommandError::InvalidRequirement);
         };
 
-        teleport_to(&player, pos).await?;
+        teleport_to(&server, &player, pos, None).await?;
         let text = TextComponent::text("Teleported to your previous position")
             .color_named(NamedColor::Green);
         sender.send_message(text);

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pumpkin_plugin_api::common::Position;
+use pumpkin_plugin_api::{World, common::Position};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 use crate::{
@@ -13,6 +13,22 @@ use crate::{
     commands::afk::{AFKConfig, AFKStatus},
     commands::home::{HomesConfig, PlayerHome},
 };
+
+// Dimension folders can share a save name. Both identifiers survive a server restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWorld {
+    pub name: String,
+    pub dimension: String,
+}
+
+impl SavedWorld {
+    pub fn of(world: &World) -> Self {
+        Self {
+            name: world.get_name(),
+            dimension: world.get_dimension(),
+        }
+    }
+}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -158,13 +174,19 @@ location = [19.0, 71.0, 0.0]
         assert_eq!(state.last_teleport["Alex"], (4.5, 72.0, -10.0));
         assert_eq!(state.player_homes["Alex"][0].owner, "Alex");
         assert_eq!(state.player_homes["Alex"][1].owner, "OriginalOwner");
+        assert!(state.player_homes["Alex"][0].world.is_none());
 
+        let world = SavedWorld {
+            name: "world".into(),
+            dimension: "minecraft:the_nether".into(),
+        };
         state.path = path.clone();
+        state.player_homes.get_mut("Alex").ok_or("missing homes")?[0].world = Some(world.clone());
         state.save()?;
         assert!(fs::read_to_string(&path)?.contains("owner = \"Alex\""));
         let saved: GlobalState = load_or_create(&path)?;
         let home = &saved.player_homes["Alex"][0];
-        assert_eq!(home.owner, "Alex");
+        assert_eq!(home.world.as_ref(), Some(&world));
         assert_eq!(home.location, (13.0, 62.0, -25.5));
         assert_eq!(saved.last_teleport, state.last_teleport);
         Ok(())

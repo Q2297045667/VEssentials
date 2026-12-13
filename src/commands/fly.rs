@@ -34,8 +34,11 @@ impl CommandHandler for FlyCommand {
                 continue;
             }
 
-            let flying = !player.is_flying();
-            player.set_flying(flying);
+            let mut abilities = player.get_abilities();
+            let flying = !abilities.flying;
+            abilities.flying = flying;
+            abilities.allow_flying = flying || mode == GameMode::Creative;
+            player.set_abilities(abilities);
 
             if flying {
                 let mut pos = player.get_position();

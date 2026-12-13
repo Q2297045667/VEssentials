@@ -7,7 +7,7 @@ use pumpkin_plugin_api::{
     common::NamedColor,
     events::{
         EventHandler, EventPriority, EventRef, PlayerChatEvent, PlayerCommandPreprocessEvent,
-        PlayerJoinEvent, PlayerMoveEvent,
+        PlayerLeaveEvent, PlayerMoveEvent,
     },
     permission::{Permission, PermissionDefault, PermissionLevel},
 };
@@ -155,38 +155,20 @@ fn notify(player: &Player, sender: Option<&CommandSender>, broadcast: bool, suff
     }
 }
 
-pub fn set_player_not_afk(player: &Player, quiet: bool) {
-    let config = &config().afk;
+fn take_status(player: &Player) -> Option<AFKStatus> {
+    let name = player.get_name();
+    session().afk_status.remove(&name)
+}
 
+fn set_player_not_afk(player: &Player) {
+    if let Some(status) = take_status(player)
+        && status.is_afk
     {
-        let mut session = session();
-        if let Some(afk_status) = session.afk_status.get_mut(&player.get_name())
-            && afk_status.is_afk
-        {
-            if !config.tablist.is_empty() {
-                player.set_tab_list_name(None);
-            }
-            afk_status.is_afk = false;
-            afk_status.afk_since = 0;
-            afk_status.reason = "".to_string();
-            afk_status.original_name = None;
-
-            if !config.tablist.is_empty() {
-                player.set_tab_list_name(None);
-            }
-
-            if !quiet {
-                let text = player
-                    .get_display_name()
-                    .add_text(" is no longer AFK")
-                    .color_named(NamedColor::Yellow);
-                if config.broadcast_back {
-                    player.get_world().broadcast_system_message(text, false);
-                } else {
-                    player.send_system_message(text, false);
-                }
-            }
+        let config = &config().afk;
+        if !config.tablist.is_empty() {
+            player.set_tab_list_name(None);
         }
+        notify(player, None, config.broadcast_back, " is no longer AFK");
     }
 }
 
@@ -202,7 +184,7 @@ impl EventHandler<PlayerMoveEvent> for PlayerMoveEventHandler {
             event.from_position.2 - event.to_position.2,
         );
         if delta.0 != 0.0 || delta.1 != 0.0 || delta.2 != 0.0 {
-            set_player_not_afk(&event.player, false);
+            set_player_not_afk(&event.player);
         }
     }
 }
@@ -213,7 +195,7 @@ impl EventHandler<PlayerChatEvent> for PlayerChatEventHandler {
         let Ok(event) = event.get() else {
             return;
         };
-        set_player_not_afk(&event.player, false);
+        set_player_not_afk(&event.player);
     }
 }
 
@@ -230,18 +212,18 @@ impl EventHandler<PlayerCommandPreprocessEvent> for PlayerCommandPreprocessEvent
             .next()
             != Some("afk")
         {
-            set_player_not_afk(&event.player, false);
+            set_player_not_afk(&event.player);
         }
     }
 }
 
-struct PlayerJoinEventHandler;
-impl EventHandler<PlayerJoinEvent> for PlayerJoinEventHandler {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerJoinEvent>) {
+struct PlayerLeaveEventHandler;
+impl EventHandler<PlayerLeaveEvent> for PlayerLeaveEventHandler {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
         let Ok(event) = event.get() else {
             return;
         };
-        set_player_not_afk(&event.player, true);
+        take_status(&event.player);
     }
 }
 
@@ -298,7 +280,7 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
         EventPriority::Normal,
         false,
     );
-    context.register_event_handler(PlayerJoinEventHandler, EventPriority::Normal, false);
+    context.register_event_handler(PlayerLeaveEventHandler, EventPriority::Normal, false);
 
     Ok(())
 }

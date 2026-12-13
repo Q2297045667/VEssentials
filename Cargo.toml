@@ -7,10 +7,9 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-pumpkin-plugin-api = { git = "https://github.com/Pumpkin-MC/Pumpkin", package = "pumpkin-plugin-api" }
+pumpkin-plugin-api = "=0.3.0"
 serde = { version = "1.0.228", features = ["derive"] }
 toml = "1.1.2"
-#pumpkin-plugin-api = { path = "../Pumpkin/pumpkin-plugin-api/" }
 tracing = "0.1.44"
 
 [profile.release]

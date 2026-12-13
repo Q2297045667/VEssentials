@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{error, info, warn};
 
 use crate::{
-    CONFIG, STATE,
+    CONFIG,
     commands::afk::{AFKConfig, AFKStatus},
     commands::home::{HomesConfig, PlayerHome},
 };
@@ -94,17 +94,14 @@ impl GlobalState {
     }
 
     pub fn load_state(str: &str) {
-        STATE.with(|s| {
-            let mut state = s.borrow_mut();
-            *state = toml::from_str(str).unwrap_or_else(|e| {
-                warn!("Failed to parse state ({}), using defaults", e);
-                Self::default()
-            });
-        })
+        *crate::state() = toml::from_str(str).unwrap_or_else(|e| {
+            warn!("Failed to parse state ({}), using defaults", e);
+            Self::default()
+        });
     }
 
     pub fn export_state() -> String {
-        STATE.with(|s| toml::to_string_pretty(s).expect("Unable to serialize state!"))
+        toml::to_string_pretty(&*crate::state()).expect("Unable to serialize state!")
     }
 
     pub fn migrate_if_needed(state_path: &PathBuf) {
@@ -132,17 +129,16 @@ impl Config {
     }
 
     pub fn load_conf(config: &str) {
-        CONFIG.with(|s| {
-            let mut state = s.borrow_mut();
-            *state = toml::from_str(config).unwrap_or_else(|e| {
+        CONFIG.get_or_init(|| {
+            toml::from_str(config).unwrap_or_else(|e| {
                 warn!("Failed to parse config ({}), using defaults", e);
                 Self::default()
-            });
-        })
+            })
+        });
     }
 
     pub fn export_conf() -> String {
-        CONFIG.with(|s| toml::to_string_pretty(s).expect("Unable to serialize config!"))
+        toml::to_string_pretty(crate::config()).expect("Unable to serialize config!")
     }
 
     pub fn migrate_if_needed(conf_path: &PathBuf) {

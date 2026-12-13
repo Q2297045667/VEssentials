@@ -14,7 +14,7 @@ const FLIGHT_SPEED_ARG: &str = "FLIGHT_SPEED";
 
 struct FlyCommand;
 impl CommandHandler for FlyCommand {
-    fn handle(
+    async fn handle(
         &self,
         sender: pumpkin_plugin_api::command::CommandSender,
         _server: pumpkin_plugin_api::Server,
@@ -36,7 +36,7 @@ impl CommandHandler for FlyCommand {
                         .is_solid
                 {
                     pos.1 += 0.5;
-                    player.teleport(pos, None, None, player.get_world());
+                    player.teleport(pos, None, None, player.get_world()).await;
                 }
                 let text = TextComponent::text("Flight mode toggled!");
                 text.color_named(NamedColor::Green);
@@ -58,7 +58,7 @@ impl CommandHandler for FlyCommand {
                     .is_solid
             {
                 pos.1 += 0.5;
-                player.teleport(pos, None, None, player.get_world());
+                player.teleport(pos, None, None, player.get_world()).await;
             }
             let text = TextComponent::text("Flight mode toggled!").color_named(NamedColor::Green);
             player.send_system_message(text, false);
@@ -74,7 +74,7 @@ impl CommandHandler for FlyCommand {
 
 struct FlySpeedCommand;
 impl CommandHandler for FlySpeedCommand {
-    fn handle(
+    async fn handle(
         &self,
         sender: pumpkin_plugin_api::command::CommandSender,
         _server: pumpkin_plugin_api::Server,
@@ -143,7 +143,7 @@ impl CommandHandler for FlySpeedCommand {
     }
 }
 
-pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
+pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
     context.register_permission(&Permission {
         node: "vessentials:command.fly".into(),
         description: "Allows the player to toggle their flight mode".into(),
@@ -177,7 +177,11 @@ pub fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
             )
             .execute(FlySpeedCommand),
         );
-    context.register_command(fly_command, "vessentials:command.fly");
-    context.register_command(flyspeed_command, "vessentials:command.flyspeed");
+    context
+        .register_command(fly_command, "vessentials:command.fly".into())
+        .await;
+    context
+        .register_command(flyspeed_command, "vessentials:command.flyspeed".into())
+        .await;
     Ok(())
 }

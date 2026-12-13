@@ -155,7 +155,7 @@ impl CommandHandler for AFKCommand {
             display_name = display_name
                 .add_child(TextComponent::text(" is no longer afk"))
                 .color_named(NamedColor::Yellow);
-            if config.broadcast_afk {
+            if config.broadcast_back {
                 sender
                     .as_player()
                     .unwrap()
@@ -258,7 +258,7 @@ pub fn set_player_not_afk(player: &Player, quiet: bool) {
                     .get_display_name()
                     .add_text(" is no longer AFK")
                     .color_named(NamedColor::Yellow);
-                if config.broadcast_afk {
+                if config.broadcast_back {
                     player.get_world().broadcast_system_message(text, false);
                 } else {
                     player.send_system_message(text, false);

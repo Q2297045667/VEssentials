@@ -8,8 +8,6 @@ use std::{
 use pumpkin_plugin_api::common::Position;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use tracing::{info, warn};
-
 use crate::{
     CONFIG,
     commands::afk::{AFKConfig, AFKStatus},
@@ -62,63 +60,15 @@ fn load_or_create<T: Default + Serialize + DeserializeOwned>(path: &Path) -> io:
 
 pub fn load_data(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    let config: Config = load_or_create(&dir.join("config.toml"))
+        .map_err(|err| format!("Cannot load config.toml: {err}"))?;
     let path = dir.join("state.toml");
     let mut state: GlobalState =
         load_or_create(&path).map_err(|err| format!("Cannot load state.toml: {err}"))?;
     state.path = path;
-    let conf_path = dir.join("config.toml");
-    if !conf_path.exists() {
-        let mut conf_file = fs::File::create_new(&conf_path).unwrap();
-        conf_file
-            .write_all(Config::export_conf().as_bytes())
-            .unwrap();
-    } else {
-        let mut conf_file = fs::File::open(&conf_path).unwrap();
-        let mut conf = String::new();
-        conf_file.read_to_string(&mut conf).unwrap();
-        Config::load_conf(conf.as_str());
-
-        Config::migrate_if_needed(&conf_path);
-    }
+    CONFIG.set(config).map_err(|_| "Config already loaded")?;
     *crate::state() = state;
     Ok(())
-}
-
-impl Config {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn load_conf(config: &str) {
-        CONFIG.get_or_init(|| {
-            toml::from_str(config).unwrap_or_else(|e| {
-                warn!("Failed to parse config ({}), using defaults", e);
-                Self::default()
-            })
-        });
-    }
-
-    pub fn export_conf() -> String {
-        toml::to_string_pretty(crate::config()).expect("Unable to serialize config!")
-    }
-
-    pub fn migrate_if_needed(conf_path: &PathBuf) {
-        let current_serialized = Self::export_conf();
-
-        match fs::read_to_string(conf_path) {
-            Ok(disk_content) => {
-                if current_serialized != disk_content {
-                    info!("Config schema has changed, updating config file with new structure");
-                    if let Err(e) = fs::write(conf_path, current_serialized) {
-                        warn!("Failed to update config file during migration: {}", e);
-                    }
-                }
-            }
-            Err(e) => {
-                warn!("Failed to read config file for migration check: {}", e);
-            }
-        }
-    }
 }
 
 impl GlobalState {
@@ -151,11 +101,15 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
-    fn malformed_state_is_not_replaced_with_defaults() -> TestResult {
+    fn malformed_files_are_not_replaced_with_defaults() -> TestResult {
         let dir = tempfile::tempdir()?;
+        let config = dir.path().join("config.toml");
         let state = dir.path().join("state.toml");
+        fs::write(&config, "[homes]\nmax_homes = [")?;
         fs::write(&state, "[last_teleport]\nAlex = [")?;
+        assert!(load_or_create::<Config>(&config).is_err());
         assert!(load_or_create::<GlobalState>(&state).is_err());
+        assert_eq!(fs::read_to_string(config)?, "[homes]\nmax_homes = [");
         assert_eq!(fs::read_to_string(state)?, "[last_teleport]\nAlex = [");
         Ok(())
     }

@@ -16,6 +16,10 @@ impl EventHandler<PlayerTeleportEvent> for TeleportTracker {
         let Ok(event) = event.get() else {
             return;
         };
+        // Spawn and dimension synchronization also send same-position teleports.
+        if event.from_position == event.to_position {
+            return;
+        }
         let name = event.player.get_name();
         state().last_teleport.insert(name, event.from_position);
     }

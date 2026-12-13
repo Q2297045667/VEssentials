@@ -251,7 +251,7 @@ impl CommandHandler for HomeCommand {
             };
             home.location
         };
-        player.teleport(pos, None, None, player.get_world()).await;
+        super::teleport::teleport_to(&player, pos).await?;
         let msg = format!("Teleported to home '{}'!", home_name);
         let text = TextComponent::text(&msg).color_named(NamedColor::Green);
         player.send_system_message(text, false);

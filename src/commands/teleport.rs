@@ -1,12 +1,14 @@
 use pumpkin_plugin_api::{
-    Context, EventHandler, Server,
+    Context, EventHandler, Player, Server,
     command::{Command, CommandError},
     commands::CommandHandler,
+    common::Position,
     events::{EventPriority, EventRef, PlayerTeleportEvent},
     permission::{Permission, PermissionDefault, PermissionLevel},
     text::{NamedColor, TextComponent},
 };
 
+use super::error;
 use crate::state;
 
 /// Remembers where a player was before their most recent teleport so `/back` can return them.
@@ -23,6 +25,17 @@ impl EventHandler<PlayerTeleportEvent> for TeleportTracker {
         let name = event.player.get_name();
         state().last_teleport.insert(name, event.from_position);
     }
+}
+
+pub(super) async fn teleport_to(player: &Player, pos: Position) -> Result<(), CommandError> {
+    if !pos.0.is_finite() || !pos.1.is_finite() || !pos.2.is_finite() {
+        return Err(error("Invalid saved position"));
+    }
+    player.teleport(pos, None, None, player.get_world()).await;
+    if player.get_position() != pos {
+        return Err(error("Teleport cancelled"));
+    }
+    Ok(())
 }
 
 struct BackCommand;
@@ -51,7 +64,7 @@ impl CommandHandler for BackCommand {
             return Err(CommandError::InvalidRequirement);
         };
 
-        player.teleport(pos, None, None, player.get_world()).await;
+        teleport_to(&player, pos).await?;
         let text = TextComponent::text("Teleported to your previous position")
             .color_named(NamedColor::Green);
         sender.send_message(text);

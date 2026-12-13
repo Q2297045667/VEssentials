@@ -301,10 +301,15 @@ impl EventHandler<PlayerCommandPreprocessEvent> for PlayerCommandPreprocessEvent
         let Ok(event) = event.get() else {
             return;
         };
-        if event.command == "afk" {
-            return;
+        if event
+            .command
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            != Some("afk")
+        {
+            set_player_not_afk(&event.player, false);
         }
-        set_player_not_afk(&event.player, false);
     }
 }
 

@@ -34,6 +34,7 @@ impl SavedWorld {
 #[serde(default)]
 pub struct GlobalState {
     pub last_teleport: HashMap<String, Position>,
+    pub last_world: HashMap<String, SavedWorld>,
     #[serde(deserialize_with = "deserialize_homes")]
     pub player_homes: HashMap<String, Vec<PlayerHome>>,
     #[serde(skip)]

@@ -45,7 +45,7 @@ impl CommandHandler for FlyCommand {
                 let world = player.get_world();
                 let below = BlockPos {
                     x: pos.0.floor() as i32,
-                    y: (pos.1 - 1.0) as i32,
+                    y: (pos.1 - 1.0).floor() as i32,
                     z: pos.2.floor() as i32,
                 };
                 if world.get_block_state(below).is_solid {

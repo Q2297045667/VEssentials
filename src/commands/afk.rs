@@ -1,15 +1,16 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use pumpkin_plugin_api::{
     Context, Player, Server, TextComponent,
-    command::{Arg, Command, CommandError, CommandNode, CommandSender, ConsumedArgs},
+    command::{
+        Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
+        StringType,
+    },
     commands::CommandHandler,
-    common::NamedColor,
     events::{
         EventHandler, EventPriority, EventRef, PlayerChatEvent, PlayerCommandPreprocessEvent,
         PlayerLeaveEvent, PlayerMoveEvent,
     },
     permission::{Permission, PermissionDefault, PermissionLevel},
+    text::NamedColor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,21 +19,7 @@ use crate::{config, session};
 
 #[derive(Debug)]
 pub struct AFKStatus {
-    pub is_afk: bool,
-    pub afk_since: u64,
-    pub reason: String,
-    pub original_name: Option<TextComponent>,
-}
-
-impl Default for AFKStatus {
-    fn default() -> Self {
-        Self {
-            is_afk: false,
-            afk_since: 0,
-            reason: "".to_string(),
-            original_name: None,
-        }
-    }
+    original_name: Option<TextComponent>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -57,8 +44,8 @@ impl Default for AFKConfig {
 
 const PLAYER_ARG: &str = "PLAYER";
 const REASON_ARG: &str = "REASON";
-
 struct AFKCommand;
+
 impl CommandHandler for AFKCommand {
     async fn handle(
         &self,
@@ -71,29 +58,18 @@ impl CommandHandler for AFKCommand {
             Arg::Players(players) => players.into_iter().next(),
             _ => None,
         };
-        let player = target
-            .or(caller)
-            .ok_or_else(|| error("Specify an online player to use /afk from the console"))?;
         let reason = match args.get_value(REASON_ARG) {
             Arg::Simple(text) => text,
             _ => String::new(),
         };
-        let config = &config().afk;
-        let name = player.get_name();
-        let status = session().afk_status.remove(&name);
-        if let Some(status) = status.filter(|status| status.is_afk) {
-            if !config.tablist.is_empty() {
-                player.set_tab_list_name(status.original_name);
-            }
-            notify(
-                &player,
-                Some(&sender),
-                config.broadcast_back,
-                " is no longer AFK",
-            );
+        let player = target
+            .or(caller)
+            .ok_or_else(|| error("Specify an online player to use /afk from the console"))?;
+        if leave_afk(&player, Some(&sender)) {
             return Ok(1);
         }
 
+        let config = &config().afk;
         let original_name = if config.tablist.is_empty() {
             None
         } else {
@@ -110,19 +86,10 @@ impl CommandHandler for AFKCommand {
             player.set_tab_list_name(Some(tab_name));
             original
         };
-        let afk_since = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        session().afk_status.insert(
-            name,
-            AFKStatus {
-                original_name,
-                is_afk: true,
-                afk_since,
-                reason: reason.clone(),
-            },
-        );
+        let name = player.get_name();
+        session()
+            .afk_status
+            .insert(name, AFKStatus { original_name });
 
         let suffix = if reason.is_empty() {
             " is now AFK".to_string()
@@ -160,77 +127,63 @@ fn take_status(player: &Player) -> Option<AFKStatus> {
     session().afk_status.remove(&name)
 }
 
-fn set_player_not_afk(player: &Player) {
-    if let Some(status) = take_status(player)
-        && status.is_afk
-    {
-        let config = &config().afk;
-        if !config.tablist.is_empty() {
-            player.set_tab_list_name(None);
-        }
-        notify(player, None, config.broadcast_back, " is no longer AFK");
+fn leave_afk(player: &Player, sender: Option<&CommandSender>) -> bool {
+    let Some(status) = take_status(player) else {
+        return false;
+    };
+    let config = &config().afk;
+    if !config.tablist.is_empty() {
+        player.set_tab_list_name(status.original_name);
     }
+    notify(player, sender, config.broadcast_back, " is no longer AFK");
+    true
 }
 
-struct PlayerMoveEventHandler;
-impl EventHandler<PlayerMoveEvent> for PlayerMoveEventHandler {
+struct Activity;
+
+impl EventHandler<PlayerMoveEvent> for Activity {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerMoveEvent>) {
-        let Ok(event) = event.get() else {
-            return;
-        };
-        let delta = (
-            event.from_position.0 - event.to_position.0,
-            event.from_position.1 - event.to_position.1,
-            event.from_position.2 - event.to_position.2,
-        );
-        if delta.0 != 0.0 || delta.1 != 0.0 || delta.2 != 0.0 {
-            set_player_not_afk(&event.player);
-        }
-    }
-}
-
-struct PlayerChatEventHandler;
-impl EventHandler<PlayerChatEvent> for PlayerChatEventHandler {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerChatEvent>) {
-        let Ok(event) = event.get() else {
-            return;
-        };
-        set_player_not_afk(&event.player);
-    }
-}
-
-struct PlayerCommandPreprocessEventHandler;
-impl EventHandler<PlayerCommandPreprocessEvent> for PlayerCommandPreprocessEventHandler {
-    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerCommandPreprocessEvent>) {
-        let Ok(event) = event.get() else {
-            return;
-        };
-        if event
-            .command
-            .trim_start_matches('/')
-            .split_whitespace()
-            .next()
-            != Some("afk")
+        if let Ok(event) = event.get()
+            && event.from_position != event.to_position
         {
-            set_player_not_afk(&event.player);
+            leave_afk(&event.player, None);
         }
     }
 }
 
-struct PlayerLeaveEventHandler;
-impl EventHandler<PlayerLeaveEvent> for PlayerLeaveEventHandler {
+impl EventHandler<PlayerChatEvent> for Activity {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerChatEvent>) {
+        if let Ok(event) = event.get() {
+            leave_afk(&event.player, None);
+        }
+    }
+}
+
+impl EventHandler<PlayerCommandPreprocessEvent> for Activity {
+    async fn handle(&self, _server: Server, event: EventRef<'_, PlayerCommandPreprocessEvent>) {
+        if let Ok(event) = event.get()
+            && event
+                .command
+                .trim_start_matches('/')
+                .split_whitespace()
+                .next()
+                != Some("afk")
+        {
+            leave_afk(&event.player, None);
+        }
+    }
+}
+
+impl EventHandler<PlayerLeaveEvent> for Activity {
     async fn handle(&self, _server: Server, event: EventRef<'_, PlayerLeaveEvent>) {
-        let Ok(event) = event.get() else {
-            return;
-        };
-        take_status(&event.player);
+        if let Ok(event) = event.get() {
+            take_status(&event.player);
+        }
     }
 }
 
 pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
-    let config = &config().afk;
-
-    if !config.enabled {
+    if !config().afk.enabled {
         return Ok(());
     }
 
@@ -243,29 +196,19 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
 
     let afk_command = Command::new(&["afk".to_string()], "Toggle AFK status")
         .then(
-            CommandNode::argument(
-                PLAYER_ARG,
-                &pumpkin_plugin_api::command_wit::ArgumentType::Players,
-            )
-            .then(
-                CommandNode::argument(
-                    REASON_ARG,
-                    &pumpkin_plugin_api::command_wit::ArgumentType::String(
-                        pumpkin_plugin_api::command_wit::StringType::SingleWord,
-                    ),
+            CommandNode::argument(PLAYER_ARG, &ArgumentType::Players)
+                .then(
+                    CommandNode::argument(
+                        REASON_ARG,
+                        &ArgumentType::String(StringType::SingleWord),
+                    )
+                    .execute(AFKCommand),
                 )
                 .execute(AFKCommand),
-            )
-            .execute(AFKCommand),
         )
         .then(
-            CommandNode::argument(
-                REASON_ARG,
-                &pumpkin_plugin_api::command_wit::ArgumentType::String(
-                    pumpkin_plugin_api::command_wit::StringType::SingleWord,
-                ),
-            )
-            .execute(AFKCommand),
+            CommandNode::argument(REASON_ARG, &ArgumentType::String(StringType::SingleWord))
+                .execute(AFKCommand),
         )
         .execute(AFKCommand);
 
@@ -273,14 +216,14 @@ pub async fn register(context: &Context) -> pumpkin_plugin_api::Result<()> {
         .register_command(afk_command, "vessentials:command.afk".into())
         .await;
 
-    context.register_event_handler(PlayerMoveEventHandler, EventPriority::Normal, false);
-    context.register_event_handler(PlayerChatEventHandler, EventPriority::Normal, false);
-    context.register_event_handler(
-        PlayerCommandPreprocessEventHandler,
+    context.register_event_handler::<PlayerMoveEvent, _>(Activity, EventPriority::Normal, false);
+    context.register_event_handler::<PlayerChatEvent, _>(Activity, EventPriority::Normal, false);
+    context.register_event_handler::<PlayerCommandPreprocessEvent, _>(
+        Activity,
         EventPriority::Normal,
         false,
     );
-    context.register_event_handler(PlayerLeaveEventHandler, EventPriority::Normal, false);
+    context.register_event_handler::<PlayerLeaveEvent, _>(Activity, EventPriority::Normal, false);
 
     Ok(())
 }

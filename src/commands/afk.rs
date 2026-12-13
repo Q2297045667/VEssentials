@@ -69,7 +69,7 @@ impl CommandHandler for AFKCommand {
             // GameProfile keeps typed names as text and resolves selectors to players.
             // A first word that isn't an online player starts the caller's reason.
             Self::WithArgument(key) => match args.get_value(key) {
-                Arg::Players(players) => players.into_iter().next(),
+                Arg::Players(mut players) if players.len() == 1 => players.pop(),
                 Arg::Simple(first) if !first.is_empty() => {
                     if let Some(id) = uuid::parse(&first) {
                         Some(

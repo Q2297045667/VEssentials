@@ -1,14 +1,14 @@
 use std::{
     collections::HashMap,
-    fs,
-    io::{Read, Write},
-    path::PathBuf,
-    str::FromStr,
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
 };
 
-use pumpkin_plugin_api::{Context, common::Position};
-use serde::{Deserialize, Serialize};
-use tracing::{error, info, warn};
+use pumpkin_plugin_api::common::Position;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use tracing::{info, warn};
 
 use crate::{
     CONFIG,
@@ -21,6 +21,10 @@ use crate::{
 pub struct GlobalState {
     pub last_teleport: HashMap<String, Position>,
     pub player_homes: HashMap<String, Vec<PlayerHome>>,
+    #[serde(skip)]
+    path: PathBuf,
+    #[serde(skip)]
+    pub dirty: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -35,27 +39,34 @@ pub struct SessionData {
     pub afk_status: HashMap<String, AFKStatus>,
 }
 
-pub fn load_data(context: &Context) {
-    let plugin_dir = context.get_data_folder();
-    let mut state_path = PathBuf::from_str(&plugin_dir).unwrap();
-    state_path.push("state.toml");
-    let mut conf_path = PathBuf::from_str(&plugin_dir).unwrap();
-    conf_path.push("config.toml");
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
-    if !state_path.exists() {
-        let mut state_file = fs::File::create_new(&state_path).unwrap();
-        state_file
-            .write_all(GlobalState::export_state().as_bytes())
-            .unwrap();
-    } else {
-        let mut state_file = fs::File::open(&state_path).unwrap();
-        let mut state = String::new();
-        state_file.read_to_string(&mut state).unwrap();
-        GlobalState::load_state(state.as_str());
-
-        GlobalState::migrate_if_needed(&state_path);
+fn load_or_create<T: Default + Serialize + DeserializeOwned>(path: &Path) -> io::Result<T> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let value = T::default();
+            let text = toml::to_string_pretty(&value).map_err(io::Error::other)?;
+            File::create_new(path)?.write_all(text.as_bytes())?;
+            return Ok(value);
+        }
+        Err(err) => return Err(err),
+    };
+    let mut text = String::new();
+    file.take(MAX_FILE_BYTES + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Err(io::Error::other("file exceeds 16 MiB"));
     }
+    toml::from_str(&text).map_err(io::Error::other)
+}
 
+pub fn load_data(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    let path = dir.join("state.toml");
+    let mut state: GlobalState =
+        load_or_create(&path).map_err(|err| format!("Cannot load state.toml: {err}"))?;
+    state.path = path;
+    let conf_path = dir.join("config.toml");
     if !conf_path.exists() {
         let mut conf_file = fs::File::create_new(&conf_path).unwrap();
         conf_file
@@ -69,58 +80,8 @@ pub fn load_data(context: &Context) {
 
         Config::migrate_if_needed(&conf_path);
     }
-}
-
-pub fn save_data(context: &Context) -> pumpkin_plugin_api::Result<()> {
-    let plugin_dir = context.get_data_folder();
-    let mut state_path = PathBuf::from_str(&plugin_dir).unwrap();
-    state_path.push("state.toml");
-
-    if let Err(e) = fs::write(state_path, GlobalState::export_state()) {
-        error!("Failed to save state: {}", e);
-    }
+    *crate::state() = state;
     Ok(())
-}
-
-impl SessionData {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl GlobalState {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn load_state(str: &str) {
-        *crate::state() = toml::from_str(str).unwrap_or_else(|e| {
-            warn!("Failed to parse state ({}), using defaults", e);
-            Self::default()
-        });
-    }
-
-    pub fn export_state() -> String {
-        toml::to_string_pretty(&*crate::state()).expect("Unable to serialize state!")
-    }
-
-    pub fn migrate_if_needed(state_path: &PathBuf) {
-        let current_serialized = Self::export_state();
-
-        match fs::read_to_string(state_path) {
-            Ok(disk_content) => {
-                if current_serialized != disk_content {
-                    info!("State schema has changed, updating state file with new structure");
-                    if let Err(e) = fs::write(state_path, current_serialized) {
-                        warn!("Failed to update state file during migration: {}", e);
-                    }
-                }
-            }
-            Err(e) => {
-                warn!("Failed to read state file for migration check: {}", e);
-            }
-        }
-    }
 }
 
 impl Config {
@@ -157,5 +118,45 @@ impl Config {
                 warn!("Failed to read config file for migration check: {}", e);
             }
         }
+    }
+}
+
+impl GlobalState {
+    pub fn save(&mut self) -> io::Result<()> {
+        let text = toml::to_string_pretty(self).map_err(io::Error::other)?;
+        if text.len() as u64 > MAX_FILE_BYTES {
+            return Err(io::Error::other("state.toml exceeds 16 MiB"));
+        }
+        fs::write(&self.path, text)?;
+        self.dirty = false;
+        Ok(())
+    }
+}
+
+// Pumpkin also calls on_unload after failed initialization.
+pub fn save_data() -> Result<(), String> {
+    let mut state = crate::state();
+    if state.dirty {
+        state
+            .save()
+            .map_err(|err| format!("Cannot save state.toml: {err}"))?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn malformed_state_is_not_replaced_with_defaults() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let state = dir.path().join("state.toml");
+        fs::write(&state, "[last_teleport]\nAlex = [")?;
+        assert!(load_or_create::<GlobalState>(&state).is_err());
+        assert_eq!(fs::read_to_string(state)?, "[last_teleport]\nAlex = [");
+        Ok(())
     }
 }

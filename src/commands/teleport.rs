@@ -23,7 +23,9 @@ impl EventHandler<PlayerTeleportEvent> for TeleportTracker {
             return;
         }
         let name = event.player.get_name();
-        state().last_teleport.insert(name, event.from_position);
+        let mut state = state();
+        state.last_teleport.insert(name, event.from_position);
+        state.dirty = true;
     }
 }
 

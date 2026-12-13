@@ -105,6 +105,7 @@ impl CommandHandler for SetHomeCommand {
                 player_homes.push(new_home);
             }
 
+            state.dirty = true;
             let msg = format!("Home '{}' set!", home_name);
             let text = TextComponent::text(&msg).color_named(NamedColor::Green);
             player.send_system_message(text, false);
@@ -145,6 +146,7 @@ impl CommandHandler for DelHomeCommand {
             if let Some(homes) = state.player_homes.get_mut(&player_name) {
                 if let Some(index) = homes.iter().position(|h| h.name == home_name) {
                     homes.remove(index);
+                    state.dirty = true;
                     let msg = format!("Home '{}' deleted!", home_name);
                     let text = TextComponent::text(&msg).color_named(NamedColor::Green);
                     player.send_system_message(text, false);

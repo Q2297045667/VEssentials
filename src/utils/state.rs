@@ -105,11 +105,11 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let config = dir.path().join("config.toml");
         let state = dir.path().join("state.toml");
-        fs::write(&config, "[homes]\nmax_homes = [")?;
+        fs::write(&config, "[homes]\nmax_homes = -1")?;
         fs::write(&state, "[last_teleport]\nAlex = [")?;
         assert!(load_or_create::<Config>(&config).is_err());
         assert!(load_or_create::<GlobalState>(&state).is_err());
-        assert_eq!(fs::read_to_string(config)?, "[homes]\nmax_homes = [");
+        assert_eq!(fs::read_to_string(config)?, "[homes]\nmax_homes = -1");
         assert_eq!(fs::read_to_string(state)?, "[last_teleport]\nAlex = [");
         Ok(())
     }

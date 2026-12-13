@@ -32,7 +32,7 @@ impl Default for PlayerHome {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HomesConfig {
-    pub max_homes: i32,
+    pub max_homes: usize,
 }
 
 impl Default for HomesConfig {
@@ -80,8 +80,7 @@ impl CommandHandler for SetHomeCommand {
                 .or_insert_with(Vec::new);
 
             // Check if we're at max homes and this is a new home
-            if player_homes.len() >= max_homes as usize
-                && !player_homes.iter().any(|h| h.name == home_name)
+            if player_homes.len() >= max_homes && !player_homes.iter().any(|h| h.name == home_name)
             {
                 let msg = format!(
                     "You have reached the maximum number of homes ({})",
